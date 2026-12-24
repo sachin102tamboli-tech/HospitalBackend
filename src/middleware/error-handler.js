@@ -11,6 +11,13 @@ export function errorHandler(error, req, res, next) {
     return res.status(400).json({ error: 'Malformed JSON request body' });
   }
 
+  if (error?.name === 'MulterError') {
+    const message = error.code === 'LIMIT_FILE_SIZE'
+      ? 'Uploaded file exceeds the 5 MB size limit'
+      : 'The document upload request is invalid';
+    return res.status(400).json({ error: message });
+  }
+
   if (error instanceof mongoose.Error.ValidationError) {
     return res.status(400).json({
       error: 'Validation failed',

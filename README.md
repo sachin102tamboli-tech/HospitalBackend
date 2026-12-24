@@ -1,6 +1,6 @@
 # Hospital Management System backend
 
-Node.js 20, Express and MongoDB REST API for the initial HMS MVP: authentication and roles, patients, doctors and appointments. This is a foundation for the phased requirements, not a production-ready clinical system; consultations, prescriptions, laboratory, pharmacy, billing and inpatient workflows remain future phases.
+Node.js 20, Express and MongoDB REST API for the HMS frontend. It includes authentication and role management, patient/doctor/department/schedule management, appointments, visits and versioned prescriptions, lab orders and catalogues, pharmacy inventory, billing/payments, admissions/nursing observations, reports, audit logs, and patient documents.
 
 ## Requirements and setup
 
@@ -21,13 +21,25 @@ npm run create-admin
 
 The initial-admin script refuses to create another administrator once one exists. Never use real patient information or production credentials in development.
 
+### Safe local demo data
+
+To seed synthetic staff, one patient, a department, doctor profile, and one empty ward bed, use a local loopback MongoDB database only:
+
+```powershell
+$env:NODE_ENV = "development"
+$env:DEMO_PASSWORD = "use-a-unique-local-password"
+npm run seed:demo
+```
+
+The script refuses to run outside development mode, requires a loopback MongoDB hostname, and never overwrites existing demo accounts/passwords. Demo sign-ins are `admin.demo@example.test`, `doctor.demo@example.test`, `nurse.demo@example.test`, `receptionist.demo@example.test`, `lab.demo@example.test`, `pharmacist.demo@example.test`, and `billing.demo@example.test`; use the `DEMO_PASSWORD` supplied when running the seed. It deliberately does not create diagnoses, prescriptions, lab results, medicine catalogues, or schedules; enter these only from hospital-approved information.
+
 ## Authentication and authorization
 
 `POST /api/auth/login` issues a 15-minute HS256 bearer token. Send it as `Authorization: Bearer <token>`. `POST /api/auth/logout` increments the user's token version, revoking all their issued access tokens. There is no refresh token; sign in again after expiry. Inactive users are rejected. Login is rate-limited, passwords use bcrypt, and every protected API checks roles server-side.
 
 Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist`, `billing_staff`, `patient`.
 
-## Initial API
+## API modules
 
 | Method and path | Access | Purpose |
 | --- | --- | --- |
@@ -40,16 +52,27 @@ Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist
 | `GET/POST /api/doctors`, `PATCH /api/doctors/:id` | Role-restricted | Doctor directory and admin management |
 | `GET/POST /api/appointments`, `PATCH /api/appointments/:id/status` | Role-restricted | Appointment booking and status lifecycle |
 | `GET /api/audit-logs` | Admin | Search paginated audit events |
+| `/api/departments`, `/api/schedules` | Admin / staff roles | Department setup and time-zone-aware doctor availability |
+| `/api/visits`, `/api/prescriptions`, `/api/medicines` | Doctor / pharmacy roles | Visit lifecycle, controlled prescription versions, and approved catalogue |
+| `/api/lab-tests`, `/api/lab-orders` | Admin / clinician / lab roles | Test catalogue and order/result workflow |
+| `/api/pharmacy` | Admin / pharmacist | Inventory batches, stock movement, and prescription dispensing |
+| `/api/invoices`, `/api/payments` | Billing roles | Invoices, manual payments, refunds, and receipts |
+| `/api/beds`, `/api/admissions` | Inpatient roles | Bed register, admissions, discharge, and nursing observations |
+| `/api/reports` | Admin / management roles | Operational reports |
+| `/api/patients/:patientId/documents` | Patient-care roles | Restricted GridFS document upload, download, and deletion |
+| `POST /api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password` | Authenticated / public rate-limited | Password change and email one-time-code recovery |
 
 List endpoints accept `page` and `limit` (maximum 100). Patient search accepts `search` to match name, patient number or mobile. Patient registration with a matching mobile number returns `409` and possible matches without creating a record. Staff can review those matches and retry with `confirmDuplicate: true`; records are never silently merged.
 
-Appointment bookings reserve exact doctor start times using a unique MongoDB index, so concurrent duplicate requests conflict safely. This first iteration does not implement schedule capacity or duration-overlap rules; those depend on the hospital's schedule policy.
+Availability honors configured doctor schedules, timezone, and capacity; unique reservation keys prevent duplicate bookings. Billing, refunds, staff/doctor creation, and bed assignment use MongoDB transactions. Use a replica-set database (including MongoDB Atlas) for those flows; a standalone MongoDB deployment does not support these transactions.
 
 Authentication outcomes and important user, patient, doctor and appointment changes are recorded with actor, timestamp, request ID and limited change metadata. Audit records intentionally omit clinical field values.
 
 ## Security and production notes
 
 Use HTTPS, managed secrets, MongoDB access controls, backups, monitoring and an approved privacy/retention policy in deployed environments. Define department-level and patient-record access rules before using real clinical data. This backend does not provide clinical decision support and must not autonomously diagnose or prescribe.
+
+Email password recovery requires SMTP configuration (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`). Until configured, recovery returns a clear service-unavailable response. SMS recovery, online payment gateways, external lab integrations, and automated antivirus scanning require separately selected and configured providers. Do not use the system with real patient information until the organization has completed privacy, security, clinical, and operational review.
 
 ## Deploying to Vercel
 

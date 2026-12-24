@@ -19,6 +19,8 @@ const appointmentSchema = new mongoose.Schema(
     reason: { type: String, trim: true, maxlength: 500, default: '' },
     status: { type: String, enum: APPOINTMENT_STATUSES, default: 'booked' },
     reservationKey: { type: String, default: undefined },
+    rescheduledFrom: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', default: null },
+    rescheduledTo: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }
   },
   { timestamps: true }

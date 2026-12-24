@@ -1,5 +1,11 @@
 import { Router } from 'express';
 import { Patient } from '../models/patient.js';
+import { Appointment } from '../models/appointment.js';
+import { Admission } from '../models/admission.js';
+import { LabOrder } from '../models/lab-order.js';
+import { NursingObservation } from '../models/nursing-observation.js';
+import { Prescription } from '../models/prescription.js';
+import { Visit } from '../models/visit.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { authorize } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
@@ -72,6 +78,95 @@ router.post(
     });
 
     res.status(201).json({ patient, possibleDuplicates });
+  })
+);
+
+router.get(
+  '/:id/history',
+  authorize('admin', 'doctor', 'nurse'),
+  asyncHandler(async (req, res) => {
+    const patient = await Patient.findOne({ _id: req.params.id, isActive: true });
+    if (!patient) throw new HttpError(404, 'Patient not found');
+    const [appointments, visits, labOrders, prescriptions, admissions, observations] = await Promise.all([
+      Appointment.find({ patientId: patient.id }).populate({ path: 'doctorId', populate: { path: 'userId', select: 'name' } }).sort({ startsAt: -1 }).limit(100),
+      Visit.find({ patientId: patient.id }).populate({ path: 'doctorId', populate: { path: 'userId', select: 'name' } }).sort({ visitDate: -1 }).limit(100),
+      LabOrder.find({ patientId: patient.id }).populate('verifiedBy', 'name').sort({ createdAt: -1 }).limit(100),
+      Prescription.find({ patientId: patient.id }).populate({ path: 'doctorId', populate: { path: 'userId', select: 'name' } }).sort({ createdAt: -1 }).limit(100),
+      Admission.find({ patientId: patient.id }).populate({ path: 'attendingDoctorId', populate: { path: 'userId', select: 'name' } }).populate('bedId').sort({ admittedAt: -1 }).limit(100),
+      NursingObservation.find({ patientId: patient.id }).populate('recordedBy', 'name').sort({ observedAt: -1 }).limit(100)
+    ]);
+    await recordAudit(req, {
+      action: 'patient.history_viewed',
+      resourceType: 'patient',
+      resourceId: patient.id
+    });
+    res.json({
+      appointments: appointments.map((item) => ({
+        _id: item.id,
+        date: item.startsAt,
+        status: item.status,
+        reason: item.reason,
+        doctor: item.doctorId?.userId?.name ?? ''
+      })),
+      visits: visits.map((item) => ({
+        _id: item.id,
+        visitDate: item.visitDate,
+        diagnosis: item.diagnosis,
+        diagnosisStatus: item.diagnosisStatus,
+        symptoms: item.symptoms,
+        findings: item.findings,
+        treatmentPlan: item.treatmentPlan,
+        followUpDate: item.followUpDate,
+        status: item.status,
+        doctor: item.doctorId?.userId?.name ?? ''
+      })),
+      labOrders: labOrders.map((item) => ({
+        _id: item.id,
+        createdAt: item.createdAt,
+        testName: item.testName,
+        specimen: item.specimen,
+        status: item.status,
+        result: item.result,
+        verifiedBy: item.verifiedBy?.name ?? ''
+      })),
+      prescriptions: prescriptions.map((item) => ({
+        _id: item.id,
+        version: item.version,
+        status: item.status,
+        createdAt: item.createdAt,
+        finalizedAt: item.finalizedAt,
+        clinicalNotes: item.clinicalNotes,
+        items: item.items.map((line) => ({
+          medicineName: line.medicineName,
+          strength: line.strength,
+          formulation: line.formulation,
+          dose: line.dose,
+          route: line.route,
+          frequency: line.frequency,
+          duration: line.duration,
+          quantity: line.quantity,
+          instructions: line.instructions
+        }))
+      })),
+      admissions: admissions.map((item) => ({
+        _id: item.id,
+        admissionNumber: item.admissionNumber,
+        admittedAt: item.admittedAt,
+        dischargedAt: item.dischargedAt,
+        status: item.status,
+        reason: item.reason,
+        dischargeSummary: item.dischargeSummary,
+        ward: item.bedId?.ward ?? '',
+        bed: item.bedId?.bedNumber ?? ''
+      })),
+      observations: observations.map((item) => ({
+        _id: item.id,
+        observedAt: item.observedAt,
+        vitals: item.vitals,
+        note: item.note,
+        recordedBy: item.recordedBy?.name ?? ''
+      }))
+    });
   })
 );
 

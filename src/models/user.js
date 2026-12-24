@@ -23,7 +23,10 @@ const userSchema = new mongoose.Schema(
     },
     departmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
     isActive: { type: Boolean, default: true },
-    tokenVersion: { type: Number, default: 0, select: false }
+    tokenVersion: { type: Number, default: 0, select: false },
+    passwordResetCodeHash: { type: String, default: undefined, select: false },
+    passwordResetExpiresAt: { type: Date, default: undefined, select: false },
+    passwordResetAttempts: { type: Number, default: 0, select: false }
   },
   { timestamps: true }
 );

@@ -18,6 +18,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const doctors = await Doctor.find({ isActive: true })
       .populate('userId', 'name email')
+      .populate('departmentId', 'name code')
       .sort({ createdAt: -1 });
     res.json(doctors);
   })
