@@ -14,6 +14,7 @@ import { asyncHandler } from '../utils/async-handler.js';
 import { assertObjectId } from '../utils/domain.js';
 import { HttpError } from '../utils/http-error.js';
 import { recordAudit } from '../services/audit.js';
+import { runTransaction } from '../utils/transactions.js';
 
 const router = Router();
 router.use(authenticate);
@@ -40,12 +41,21 @@ async function formatPrescription(prescription) {
   };
 }
 
+function ageInYears(dateOfBirth, at = new Date()) {
+  if (!dateOfBirth || dateOfBirth > at) return null;
+  const yearDifference = at.getUTCFullYear() - dateOfBirth.getUTCFullYear();
+  const birthdayHasPassed =
+    at.getUTCMonth() > dateOfBirth.getUTCMonth() ||
+    (at.getUTCMonth() === dateOfBirth.getUTCMonth() && at.getUTCDate() >= dateOfBirth.getUTCDate());
+  return yearDifference - (birthdayHasPassed ? 0 : 1);
+}
+
 async function requireOwnedVisit(req, visitId) {
   assertObjectId(visitId, 'Visit ID');
   const visit = await Visit.findById(visitId);
   if (!visit) throw new HttpError(404, 'Visit not found');
-  if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
-    const doctor = await Doctor.findOne({ userId: req.user.id });
+  if (req.user.roles.includes('doctor')) {
+    const doctor = await Doctor.findOne({ userId: req.user.id, isActive: true });
     if (!doctor || visit.doctorId.toString() !== doctor.id) {
       throw new HttpError(403, 'Doctors can only prescribe for their own visits');
     }
@@ -67,7 +77,7 @@ router.get(
       filter.status = req.query.status;
     }
     if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
-      const doctor = await Doctor.findOne({ userId: req.user.id });
+      const doctor = await Doctor.findOne({ userId: req.user.id, isActive: true });
       if (!doctor) throw new HttpError(403, 'No doctor profile is linked to this account');
       filter.doctorId = doctor.id;
     }
@@ -85,7 +95,7 @@ router.get(
 
 router.post(
   '/visits/:visitId/prescriptions',
-  authorize('admin', 'doctor'),
+  authorize('doctor'),
   validate(prescriptionSchema),
   asyncHandler(async (req, res) => {
     const { visit, doctor } = await requireOwnedVisit(req, req.params.visitId);
@@ -121,7 +131,13 @@ router.post(
       clinicalNotes: req.body.clinicalNotes,
       createdBy: req.user.id
     });
-    const patient = await Patient.findById(visit.patientId).select('allergies');
+    const [patient, currentPrescriptions] = await Promise.all([
+      Patient.findById(visit.patientId).select('allergies dateOfBirth'),
+      Prescription.find({
+        patientId: visit.patientId,
+        status: { $in: ['finalized', 'partially_dispensed'] }
+      }).select('version status items medicineId createdAt').sort({ createdAt: -1 }).limit(100)
+    ]);
     await recordAudit(req, {
       action: 'prescription.drafted',
       resourceType: 'prescription',
@@ -129,7 +145,33 @@ router.post(
     });
     res.status(201).json({
       prescription: await formatPrescription(prescription),
-      allergyReview: patient?.allergies ?? []
+      patientSafetyContext: {
+        allergies: patient?.allergies ?? [],
+        ageYears: ageInYears(patient?.dateOfBirth),
+        weight: visit.vitals?.weight ?? '',
+        existingPrescriptions: currentPrescriptions.map((entry) => ({
+          prescriptionId: entry.id,
+          version: entry.version,
+          status: entry.status,
+          createdAt: entry.createdAt,
+          medicines: entry.items.map((item) => ({
+            medicineId: item.medicineId,
+            name: item.medicineName,
+            strength: item.strength,
+            dose: item.dose,
+            route: item.route,
+            frequency: item.frequency,
+            duration: item.duration
+          }))
+        }))
+      },
+      medicineSafetyInformation: medicines.map((medicine) => ({
+        medicineId: medicine.id,
+        name: medicine.name,
+        activeIngredient: medicine.activeIngredient,
+        information: medicine.safetyInformation,
+        source: medicine.safetyInformationSource
+      }))
     });
   })
 );
@@ -141,8 +183,12 @@ router.get(
     assertObjectId(req.params.id, 'Prescription ID');
     const prescription = await Prescription.findById(req.params.id);
     if (!prescription) throw new HttpError(404, 'Prescription not found');
+    if (req.user.roles.includes('pharmacist') && !req.user.roles.includes('admin') &&
+        !['finalized', 'partially_dispensed'].includes(prescription.status)) {
+      throw new HttpError(404, 'Prescription not found');
+    }
     if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
-      const doctor = await Doctor.findOne({ userId: req.user.id });
+      const doctor = await Doctor.findOne({ userId: req.user.id, isActive: true });
       if (!doctor || prescription.doctorId.toString() !== doctor.id) {
         throw new HttpError(403, 'Doctors can only view their own prescriptions');
       }
@@ -153,41 +199,50 @@ router.get(
 
 router.post(
   '/:id/finalize',
-  authorize('admin', 'doctor'),
+  authorize('doctor'),
   asyncHandler(async (req, res) => {
     assertObjectId(req.params.id, 'Prescription ID');
     const prescription = await Prescription.findById(req.params.id);
     if (!prescription) throw new HttpError(404, 'Prescription not found');
-    if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
-      const doctor = await Doctor.findOne({ userId: req.user.id });
+    if (req.user.roles.includes('doctor')) {
+      const doctor = await Doctor.findOne({ userId: req.user.id, isActive: true });
       if (!doctor || prescription.doctorId.toString() !== doctor.id) {
         throw new HttpError(403, 'Doctors can only finalize their own prescriptions');
       }
     }
     if (prescription.status !== 'draft') throw new HttpError(409, 'Only a draft prescription can be finalized');
-    prescription.status = 'finalized';
-    prescription.finalizedAt = new Date();
-    prescription.finalizedBy = req.user.id;
-    await prescription.save();
+    const visit = await Visit.findById(prescription.visitId).select('status');
+    if (!visit || visit.status !== 'open') throw new HttpError(409, 'The linked visit must remain open to finalize the prescription');
+    const finalized = await runTransaction(async (session) => {
+      const visit = await Visit.findOne({ _id: prescription.visitId, status: 'open' }).session(session);
+      if (!visit) throw new HttpError(409, 'The linked visit must remain open to finalize the prescription');
+      const updated = await Prescription.findOneAndUpdate(
+        { _id: prescription.id, status: 'draft' },
+        { $set: { status: 'finalized', finalizedAt: new Date(), finalizedBy: req.user.id } },
+        { new: true, session, runValidators: true }
+      );
+      if (!updated) throw new HttpError(409, 'Prescription changed concurrently; reload and retry');
+      return updated;
+    });
     await recordAudit(req, {
       action: 'prescription.finalized',
       resourceType: 'prescription',
-      resourceId: prescription.id
+      resourceId: finalized.id
     });
-    res.json({ prescription: await formatPrescription(prescription) });
+    res.json({ prescription: await formatPrescription(finalized) });
   })
 );
 
 router.post(
   '/:id/cancel',
-  authorize('admin', 'doctor'),
+  authorize('doctor'),
   validate(z.object({ reason: z.string().trim().min(1).max(1000) })),
   asyncHandler(async (req, res) => {
     assertObjectId(req.params.id, 'Prescription ID');
     const prescription = await Prescription.findById(req.params.id);
     if (!prescription) throw new HttpError(404, 'Prescription not found');
-    if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
-      const doctor = await Doctor.findOne({ userId: req.user.id });
+    if (req.user.roles.includes('doctor')) {
+      const doctor = await Doctor.findOne({ userId: req.user.id, isActive: true });
       if (!doctor || prescription.doctorId.toString() !== doctor.id) {
         throw new HttpError(403, 'Doctors can only cancel their own prescriptions');
       }
@@ -195,24 +250,35 @@ router.post(
     if (!['draft', 'finalized', 'partially_dispensed'].includes(prescription.status)) {
       throw new HttpError(409, 'Only an active prescription can be cancelled');
     }
-    const dispensed = await StockMovement.exists({ prescriptionId: prescription.id, movementType: 'dispense' });
-    if (dispensed) throw new HttpError(409, 'A prescription with dispensed items cannot be cancelled');
-    prescription.status = 'cancelled';
-    prescription.amendmentReason = req.body.reason;
-    await prescription.save();
+    const cancelled = await runTransaction(async (session) => {
+      const current = await Prescription.findById(prescription.id).session(session);
+      if (!current || current.status !== prescription.status) {
+        throw new HttpError(409, 'Prescription changed concurrently; reload and retry');
+      }
+      if (await StockMovement.exists({ prescriptionId: current.id, movementType: 'dispense' }).session(session)) {
+        throw new HttpError(409, 'A prescription with dispensed items cannot be cancelled');
+      }
+      const updated = await Prescription.findOneAndUpdate(
+        { _id: current.id, status: current.status },
+        { $set: { status: 'cancelled', cancellationReason: req.body.reason } },
+        { new: true, session, runValidators: true }
+      );
+      if (!updated) throw new HttpError(409, 'Prescription changed concurrently; reload and retry');
+      return updated;
+    });
     await recordAudit(req, {
       action: 'prescription.cancelled',
       resourceType: 'prescription',
-      resourceId: prescription.id,
-      metadata: { reason: req.body.reason, version: prescription.version }
+      resourceId: cancelled.id,
+      metadata: { reason: req.body.reason, version: cancelled.version }
     });
-    res.json({ prescription: await formatPrescription(prescription) });
+    res.json({ prescription: await formatPrescription(cancelled) });
   })
 );
 
 router.post(
   '/:id/amend',
-  authorize('admin', 'doctor'),
+  authorize('doctor'),
   validate(prescriptionSchema.extend({
     reason: z.string().trim().min(1).max(1000)
   })),
@@ -223,8 +289,8 @@ router.post(
     if (!['finalized', 'partially_dispensed'].includes(original.status)) {
       throw new HttpError(409, 'Only a finalized prescription can be amended');
     }
-    if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
-      const doctor = await Doctor.findOne({ userId: req.user.id });
+    if (req.user.roles.includes('doctor')) {
+      const doctor = await Doctor.findOne({ userId: req.user.id, isActive: true });
       if (!doctor || original.doctorId.toString() !== doctor.id) {
         throw new HttpError(403, 'Doctors can only amend their own prescriptions');
       }
@@ -252,19 +318,35 @@ router.post(
       return { ...item, medicineName: medicine.name };
     });
 
-    original.status = 'superseded';
-    await original.save();
-    const amendment = await Prescription.create({
-      patientId: original.patientId,
-      visitId: original.visitId,
-      doctorId: original.doctorId,
-      version: original.version + 1,
-      status: 'draft',
-      items,
-      clinicalNotes: req.body.clinicalNotes,
-      amendmentReason: req.body.reason,
-      amendedFromId: original.id,
-      createdBy: req.user.id
+    const amendment = await runTransaction(async (session) => {
+      const current = await Prescription.findById(original.id).session(session);
+      if (!current || current.status !== original.status) {
+        throw new HttpError(409, 'Prescription changed concurrently; reload and retry');
+      }
+      const currentVisit = await Visit.findOne({ _id: current.visitId, status: 'open' }).session(session);
+      if (!currentVisit) throw new HttpError(409, 'The linked visit must remain open to amend the prescription');
+      if (await StockMovement.exists({ prescriptionId: current.id, movementType: 'dispense' }).session(session)) {
+        throw new HttpError(409, 'A prescription with dispensed items cannot be amended');
+      }
+      const superseded = await Prescription.findOneAndUpdate(
+        { _id: current.id, status: current.status },
+        { $set: { status: 'superseded' } },
+        { new: true, session, runValidators: true }
+      );
+      if (!superseded) throw new HttpError(409, 'Prescription changed concurrently; reload and retry');
+      const [created] = await Prescription.create([{
+        patientId: current.patientId,
+        visitId: current.visitId,
+        doctorId: current.doctorId,
+        version: current.version + 1,
+        status: 'draft',
+        items,
+        clinicalNotes: req.body.clinicalNotes,
+        amendmentReason: req.body.reason,
+        amendedFromId: current.id,
+        createdBy: req.user.id
+      }], { session });
+      return created;
     });
     await recordAudit(req, {
       action: 'prescription.amended',

@@ -115,24 +115,26 @@ router.patch(
     if (next === 'completed' && !req.body.result?.trim()) {
       throw new HttpError(400, 'A result is required before completing a laboratory order');
     }
-    if (next === 'collected') order.collectedAt = new Date();
-    if (next === 'processing') order.processedAt = new Date();
-    if (next === 'completed') {
-      order.completedAt = new Date();
-      order.verifiedBy = req.user.id;
+    const update = {};
+    if (next === 'collected') update.collectedAt = new Date();
+    if (next === 'processing') update.processedAt = new Date();
+    if (next === 'completed') update.completedAt = new Date();
+    if (next) update.status = next;
+    for (const field of ['result', 'resultUnits', 'referenceRange', 'notes']) {
+      if (req.body[field] !== undefined) update[field] = req.body[field];
     }
-    if (next) order.status = next;
-    if (req.body.result !== undefined) order.result = req.body.result;
-    if (req.body.resultUnits !== undefined) order.resultUnits = req.body.resultUnits;
-    if (req.body.referenceRange !== undefined) order.referenceRange = req.body.referenceRange;
-    if (req.body.notes !== undefined) order.notes = req.body.notes;
-    await order.save();
+    const updatedOrder = await LabOrder.findOneAndUpdate(
+      { _id: order.id, status: order.status },
+      { $set: update },
+      { new: true, runValidators: true }
+    );
+    if (!updatedOrder) throw new HttpError(409, 'Laboratory order changed concurrently; reload and retry');
     await recordAudit(req, {
       action: `lab_order.${next ?? 'updated'}`,
       resourceType: 'lab_order',
       resourceId: order.id
     });
-    res.json({ order: formatOrder(await populateOrder(LabOrder.findById(order.id))) });
+    res.json({ order: formatOrder(await populateOrder(LabOrder.findById(updatedOrder.id))) });
   })
 );
 
@@ -146,16 +148,18 @@ router.post(
     if (order.status !== 'completed') {
       throw new HttpError(409, 'Only a completed laboratory order can be verified');
     }
-    order.status = 'verified';
-    order.verifiedBy = req.user.id;
-    order.verifiedAt = new Date();
-    await order.save();
+    const updatedOrder = await LabOrder.findOneAndUpdate(
+      { _id: order.id, status: 'completed' },
+      { $set: { status: 'verified', verifiedBy: req.user.id, verifiedAt: new Date() } },
+      { new: true, runValidators: true }
+    );
+    if (!updatedOrder) throw new HttpError(409, 'Laboratory order changed concurrently; reload and retry');
     await recordAudit(req, {
       action: 'lab_order.verified',
       resourceType: 'lab_order',
-      resourceId: order.id
+      resourceId: updatedOrder.id
     });
-    res.json({ order: formatOrder(await populateOrder(LabOrder.findById(order.id))) });
+    res.json({ order: formatOrder(await populateOrder(LabOrder.findById(updatedOrder.id))) });
   })
 );
 

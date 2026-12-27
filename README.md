@@ -37,7 +37,7 @@ The script refuses to run outside development mode, requires a loopback MongoDB 
 
 `POST /api/auth/login` issues a 15-minute HS256 bearer token. Send it as `Authorization: Bearer <token>`. `POST /api/auth/logout` increments the user's token version, revoking all their issued access tokens. There is no refresh token; sign in again after expiry. Inactive users are rejected. Login is rate-limited, passwords use bcrypt, and every protected API checks roles server-side.
 
-Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist`, `billing_staff`, `patient`.
+Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist`, `billing_staff`, `patient`, `radiology_technician`, `radiologist`, `ot_staff`, `blood_bank_staff`.
 
 ## API modules
 
@@ -53,7 +53,7 @@ Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist
 | `GET/POST /api/appointments`, `PATCH /api/appointments/:id/status` | Role-restricted | Appointment booking and status lifecycle |
 | `GET /api/audit-logs` | Admin | Search paginated audit events |
 | `/api/departments`, `/api/schedules` | Admin / staff roles | Department setup and time-zone-aware doctor availability |
-| `/api/visits`, `/api/prescriptions`, `/api/medicines` | Doctor / pharmacy roles | Visit lifecycle, controlled prescription versions, and approved catalogue |
+| `/api/visits`, `/api/prescriptions`, `/api/medicines` | Doctor / pharmacy roles | Visit lifecycle, doctor-only prescription finalization/amendment, version history, catalogue search by name/ingredient and medicine strength alternatives |
 | `/api/lab-tests`, `/api/lab-orders` | Admin / clinician / lab roles | Test catalogue and order/result workflow |
 | `/api/pharmacy` | Admin / pharmacist | Inventory batches, stock movement, and prescription dispensing |
 | `/api/invoices`, `/api/payments` | Billing roles | Invoices, manual payments, refunds, and receipts |
@@ -61,15 +61,15 @@ Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist
 | `/api/reports` | Admin / management roles | Operational reports |
 | `/api/patients/:patientId/documents` | Patient-care roles | Restricted GridFS document upload, download, and deletion |
 | `POST /api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password` | Authenticated / public rate-limited | Password change and email one-time-code recovery |
-| `/api/imaging-orders`, `/api/ultrasound-orders` | Clinician / radiology roles | Imaging orders, image references and report verification |
+| `/api/imaging-orders`, `/api/ultrasound-orders` | Clinician / radiology roles | Imaging orders, links to patient-uploaded images/PDFs and versioned report verification |
 | `/api/emergency-encounters`, `/api/emergency-queue` | Emergency / nurse / clinician roles | Triage and emergency encounter workflow |
 | `/api/surgery-requests`, `/api/ot/schedule` | Clinician / inpatient roles | Operation theatre requests and schedule |
-| `/api/insurance-policies`, `/api/claims` | Admin / billing roles | Insurance policies and claim status |
-| `/api/blood-bank/stock`, `/api/blood-units`, `/api/blood-requests`, `/api/blood-issues` | Admin / clinician / nurse roles | Screened blood-unit inventory and traceable issues |
+| `/api/insurance-policies`, `/api/insurance-policies/:id/documents`, `/api/claims` | Admin / billing roles | Insurance policies, patient-document links for pre-authorization, and claim status |
+| `/api/blood-bank/stock`, `/api/blood-units`, `/api/blood-requests`, `/api/blood-requests/:id/status`, `/api/blood-issues`, `/api/blood-returns` | Admin / clinician / nurse / blood-bank roles | Screened blood-unit inventory and approved, traceable issue/return workflows |
 
 List endpoints accept `page` and `limit` (maximum 100). Patient search accepts `search` to match name, patient number or mobile. Patient registration with a matching mobile number returns `409` and possible matches without creating a record. Staff can review those matches and retry with `confirmDuplicate: true`; records are never silently merged.
 
-Availability honors configured doctor schedules, timezone, and capacity; unique reservation keys prevent duplicate bookings. Billing, refunds, staff/doctor creation, and bed assignment use MongoDB transactions. Use a replica-set database (including MongoDB Atlas) for those flows; a standalone MongoDB deployment does not support these transactions.
+Availability honors configured doctor schedules, timezone, and capacity; unique reservation keys prevent duplicate bookings. Billing, refunds, staff/doctor creation, bed assignment, prescription finalization/amendment/cancellation, and blood-unit issue workflows use MongoDB transactions. Use a replica-set database (including MongoDB Atlas) for those flows; a standalone MongoDB deployment does not support these transactions.
 
 Authentication outcomes and important user, patient, doctor and appointment changes are recorded with actor, timestamp, request ID and limited change metadata. Audit records intentionally omit clinical field values.
 

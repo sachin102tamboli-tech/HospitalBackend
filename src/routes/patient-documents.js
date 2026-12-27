@@ -49,7 +49,7 @@ async function requirePatient(patientId) {
 
 router.get(
   '/',
-  authorize('admin', 'doctor', 'receptionist', 'nurse'),
+  authorize('admin', 'doctor', 'receptionist', 'nurse', 'radiology_technician', 'radiologist'),
   asyncHandler(async (req, res) => {
     const patient = await requirePatient(req.params.patientId);
     const items = await PatientDocument.find({ patientId: patient.id })
@@ -78,7 +78,7 @@ router.get(
 
 router.post(
   '/',
-  authorize('admin', 'doctor', 'receptionist', 'nurse'),
+  authorize('admin', 'doctor', 'receptionist', 'nurse', 'radiology_technician', 'radiologist'),
   upload.single('file'),
   asyncHandler(async (req, res) => {
     const patient = await requirePatient(req.params.patientId);
@@ -136,7 +136,7 @@ router.post(
 
 router.get(
   '/:documentId',
-  authorize('admin', 'doctor', 'receptionist', 'nurse'),
+  authorize('admin', 'doctor', 'receptionist', 'nurse', 'radiology_technician', 'radiologist'),
   asyncHandler(async (req, res, next) => {
     const patient = await requirePatient(req.params.patientId);
     assertObjectId(req.params.documentId, 'Document ID');

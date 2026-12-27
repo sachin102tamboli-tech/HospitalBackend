@@ -8,7 +8,11 @@ export const USER_ROLES = [
   'lab_technician',
   'pharmacist',
   'billing_staff',
-  'patient'
+  'patient',
+  'radiology_technician',
+  'radiologist',
+  'ot_staff',
+  'blood_bank_staff'
 ];
 
 const userSchema = new mongoose.Schema(

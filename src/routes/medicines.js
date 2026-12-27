@@ -17,11 +17,32 @@ router.get(
   authorize('admin', 'doctor', 'pharmacist'),
   asyncHandler(async (req, res) => {
     const filter = { isActive: true };
-    if (typeof req.query.q === 'string' && req.query.q.trim()) {
-      filter.name = { $regex: req.query.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+    const search = typeof req.query.search === 'string' ? req.query.search : req.query.q;
+    if (typeof search === 'string' && search.trim()) {
+      const pattern = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+      filter.$or = [{ name: pattern }, { activeIngredient: pattern }];
     }
     const items = await Medicine.find(filter).sort({ name: 1 }).limit(100);
     res.json({ items });
+  })
+);
+
+router.get(
+  '/:id/strengths',
+  authorize('admin', 'doctor', 'pharmacist'),
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Medicine ID');
+    const medicine = await Medicine.findOne({ _id: req.params.id, isActive: true })
+      .select('name activeIngredient strengths');
+    if (!medicine) throw new HttpError(404, 'Medicine not found');
+    res.json({
+      medicine: {
+        _id: medicine.id,
+        name: medicine.name,
+        activeIngredient: medicine.activeIngredient
+      },
+      alternatives: medicine.strengths
+    });
   })
 );
 

@@ -1,6 +1,16 @@
 import mongoose from 'mongoose';
 
 const ref = (model) => ({ type: mongoose.Schema.Types.ObjectId, ref: model });
+const radiologyReportSchema = new mongoose.Schema({
+  text: { type: String, trim: true, maxlength: 10000, default: '' },
+  findings: { type: String, trim: true, maxlength: 5000, default: '' },
+  impression: { type: String, trim: true, maxlength: 5000, default: '' },
+  authorId: ref('User'),
+  status: { type: String, enum: ['draft', 'final', 'verified'], default: 'draft' },
+  version: { type: Number, default: 1 },
+  verifiedBy: ref('User'),
+  verifiedAt: { type: Date, default: null }
+}, { timestamps: true });
 
 export const ImagingOrder = mongoose.model('ImagingOrder', new mongoose.Schema({
   patientId: { ...ref('Patient'), required: true, index: true },
@@ -12,23 +22,20 @@ export const ImagingOrder = mongoose.model('ImagingOrder', new mongoose.Schema({
   priority: { type: String, enum: ['routine', 'urgent', 'critical'], default: 'routine' },
   status: { type: String, enum: ['ordered', 'scheduled', 'in_progress', 'completed', 'verified', 'cancelled'], default: 'ordered', index: true },
   scheduledAt: { type: Date, default: null },
-  imageReferences: [{ storageReference: String, fileName: String, contentType: String, uploadedBy: ref('User'), uploadedAt: Date }],
-  report: {
-    text: { type: String, trim: true, maxlength: 10000, default: '' },
-    findings: { type: String, trim: true, maxlength: 5000, default: '' },
-    impression: { type: String, trim: true, maxlength: 5000, default: '' },
-    authorId: ref('User'),
-    status: { type: String, enum: ['draft', 'final', 'verified'], default: 'draft' },
-    version: { type: Number, default: 1 },
-    verifiedBy: ref('User'),
-    verifiedAt: { type: Date, default: null }
-  }
+  imageReferences: [{
+    documentId: { ...ref('PatientDocument'), required: true },
+    uploadedBy: ref('User'),
+    uploadedAt: Date
+  }],
+  report: { type: radiologyReportSchema, default: null },
+  reportHistory: { type: [radiologyReportSchema], default: [] }
 }, { timestamps: true }));
 
 export const EmergencyEncounter = mongoose.model('EmergencyEncounter', new mongoose.Schema({
   patientId: ref('Patient'),
   walkInName: { type: String, trim: true, maxlength: 120, default: '' },
   triagePriority: { type: String, enum: ['resuscitation', 'emergency', 'urgent', 'less_urgent', 'non_urgent'], required: true },
+  triageRank: { type: Number, required: true, min: 1, max: 5 },
   initialObservations: { type: String, trim: true, maxlength: 5000, default: '' },
   status: { type: String, enum: ['waiting', 'triaged', 'in_care', 'admitted', 'discharged', 'transferred', 'cancelled'], default: 'waiting', index: true },
   visitId: ref('Visit'),
@@ -54,7 +61,12 @@ export const InsurancePolicy = mongoose.model('InsurancePolicy', new mongoose.Sc
   insurerName: { type: String, required: true, trim: true, maxlength: 200 },
   policyNumber: { type: String, required: true, trim: true, maxlength: 100 },
   coverage: { type: mongoose.Schema.Types.Mixed, default: {} },
-  documents: [{ fileName: String, storageReference: String, uploadedAt: Date }],
+  documents: [{
+    documentId: { ...ref('PatientDocument'), required: true },
+    documentType: { type: String, enum: ['policy', 'pre_authorization', 'other'], default: 'other' },
+    linkedBy: ref('User'),
+    linkedAt: Date
+  }],
   isActive: { type: Boolean, default: true }
 }, { timestamps: true }));
 

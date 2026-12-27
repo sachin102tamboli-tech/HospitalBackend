@@ -28,6 +28,7 @@ const prescriptionSchema = new mongoose.Schema(
     finalizedAt: { type: Date, default: null },
     finalizedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     amendmentReason: { type: String, trim: true, maxlength: 1000, default: '' },
+    cancellationReason: { type: String, trim: true, maxlength: 1000, default: '' },
     amendedFromId: { type: mongoose.Schema.Types.ObjectId, ref: 'Prescription', default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }
   },
