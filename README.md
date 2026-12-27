@@ -61,6 +61,11 @@ Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist
 | `/api/reports` | Admin / management roles | Operational reports |
 | `/api/patients/:patientId/documents` | Patient-care roles | Restricted GridFS document upload, download, and deletion |
 | `POST /api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password` | Authenticated / public rate-limited | Password change and email one-time-code recovery |
+| `/api/imaging-orders`, `/api/ultrasound-orders` | Clinician / radiology roles | Imaging orders, image references and report verification |
+| `/api/emergency-encounters`, `/api/emergency-queue` | Emergency / nurse / clinician roles | Triage and emergency encounter workflow |
+| `/api/surgery-requests`, `/api/ot/schedule` | Clinician / inpatient roles | Operation theatre requests and schedule |
+| `/api/insurance-policies`, `/api/claims` | Admin / billing roles | Insurance policies and claim status |
+| `/api/blood-bank/stock`, `/api/blood-units`, `/api/blood-requests`, `/api/blood-issues` | Admin / clinician / nurse roles | Screened blood-unit inventory and traceable issues |
 
 List endpoints accept `page` and `limit` (maximum 100). Patient search accepts `search` to match name, patient number or mobile. Patient registration with a matching mobile number returns `409` and possible matches without creating a record. Staff can review those matches and retry with `confirmDuplicate: true`; records are never silently merged.
 

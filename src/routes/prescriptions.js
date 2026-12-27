@@ -179,6 +179,38 @@ router.post(
 );
 
 router.post(
+  '/:id/cancel',
+  authorize('admin', 'doctor'),
+  validate(z.object({ reason: z.string().trim().min(1).max(1000) })),
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Prescription ID');
+    const prescription = await Prescription.findById(req.params.id);
+    if (!prescription) throw new HttpError(404, 'Prescription not found');
+    if (req.user.roles.includes('doctor') && !req.user.roles.includes('admin')) {
+      const doctor = await Doctor.findOne({ userId: req.user.id });
+      if (!doctor || prescription.doctorId.toString() !== doctor.id) {
+        throw new HttpError(403, 'Doctors can only cancel their own prescriptions');
+      }
+    }
+    if (!['draft', 'finalized', 'partially_dispensed'].includes(prescription.status)) {
+      throw new HttpError(409, 'Only an active prescription can be cancelled');
+    }
+    const dispensed = await StockMovement.exists({ prescriptionId: prescription.id, movementType: 'dispense' });
+    if (dispensed) throw new HttpError(409, 'A prescription with dispensed items cannot be cancelled');
+    prescription.status = 'cancelled';
+    prescription.amendmentReason = req.body.reason;
+    await prescription.save();
+    await recordAudit(req, {
+      action: 'prescription.cancelled',
+      resourceType: 'prescription',
+      resourceId: prescription.id,
+      metadata: { reason: req.body.reason, version: prescription.version }
+    });
+    res.json({ prescription: await formatPrescription(prescription) });
+  })
+);
+
+router.post(
   '/:id/amend',
   authorize('admin', 'doctor'),
   validate(prescriptionSchema.extend({

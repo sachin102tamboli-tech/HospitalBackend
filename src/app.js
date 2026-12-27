@@ -22,6 +22,7 @@ import bedRoutes from './routes/beds.js';
 import admissionRoutes from './routes/admissions.js';
 import reportRoutes from './routes/reports.js';
 import patientDocumentRoutes from './routes/patient-documents.js';
+import expandedModuleRoutes from './routes/expanded-modules.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
 import { HttpError } from './utils/http-error.js';
@@ -72,6 +73,7 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/beds', bedRoutes);
 app.use('/api/admissions', admissionRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api', expandedModuleRoutes);
 
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }));
 app.use(errorHandler);

@@ -100,8 +100,8 @@ router.patch(
     assertObjectId(req.params.id, 'Lab order ID');
     const order = await LabOrder.findById(req.params.id);
     if (!order) throw new HttpError(404, 'Laboratory order not found');
-    if (order.status === 'completed' || order.status === 'cancelled') {
-      throw new HttpError(409, 'Completed and cancelled laboratory orders are read-only');
+    if (order.status === 'completed' || order.status === 'verified' || order.status === 'cancelled') {
+      throw new HttpError(409, 'Completed, verified and cancelled laboratory orders are read-only');
     }
     const next = req.body.status;
     const allowedTransitions = {
@@ -129,6 +129,29 @@ router.patch(
     await order.save();
     await recordAudit(req, {
       action: `lab_order.${next ?? 'updated'}`,
+      resourceType: 'lab_order',
+      resourceId: order.id
+    });
+    res.json({ order: formatOrder(await populateOrder(LabOrder.findById(order.id))) });
+  })
+);
+
+router.post(
+  '/:id/verify',
+  authorize('admin', 'lab_technician'),
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Lab order ID');
+    const order = await LabOrder.findById(req.params.id);
+    if (!order) throw new HttpError(404, 'Laboratory order not found');
+    if (order.status !== 'completed') {
+      throw new HttpError(409, 'Only a completed laboratory order can be verified');
+    }
+    order.status = 'verified';
+    order.verifiedBy = req.user.id;
+    order.verifiedAt = new Date();
+    await order.save();
+    await recordAudit(req, {
+      action: 'lab_order.verified',
       resourceType: 'lab_order',
       resourceId: order.id
     });
