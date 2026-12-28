@@ -15,6 +15,7 @@ const appointmentSchema = new mongoose.Schema(
   {
     patientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', required: true, index: true },
     doctorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor', required: true, index: true },
+    departmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
     startsAt: { type: Date, required: true },
     reason: { type: String, trim: true, maxlength: 500, default: '' },
     status: { type: String, enum: APPOINTMENT_STATUSES, default: 'booked' },

@@ -8,13 +8,54 @@ import { createDoctorSchema, updateDoctorSchema } from '../validation/schemas.js
 import { asyncHandler } from '../utils/async-handler.js';
 import { HttpError } from '../utils/http-error.js';
 import { recordAudit } from '../services/audit.js';
+import { assertObjectId } from '../utils/domain.js';
+import { getDoctorAvailability } from '../services/doctor-availability.js';
 
 const router = Router();
-router.use(authenticate);
+
+router.get(
+  '/:id/slots',
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Doctor ID');
+    const [{ slots }] = await getDoctorAvailability(req.params.id, [req.query.date]);
+    res.json({ doctorId: req.params.id, date: req.query.date, slots });
+  })
+);
+
+router.get(
+  '/:id/availability',
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Doctor ID');
+    const from = req.query.from ?? new Date().toISOString().slice(0, 10);
+    const daysText = req.query.days ?? '30';
+    if (typeof from !== 'string') throw new HttpError(400, 'from must use YYYY-MM-DD format');
+    if (typeof daysText !== 'string' || !/^\d+$/.test(daysText)) {
+      throw new HttpError(400, 'days must be an integer from 1 to 90');
+    }
+    const days = Number(daysText);
+    if (days < 1 || days > 90) throw new HttpError(400, 'days must be an integer from 1 to 90');
+    const fromDate = new Date(`${from}T00:00:00.000Z`);
+    if (Number.isNaN(fromDate.getTime()) || fromDate.toISOString().slice(0, 10) !== from) {
+      throw new HttpError(400, 'from is invalid');
+    }
+    const dateTexts = Array.from({ length: days }, (_, offset) => {
+      const date = new Date(fromDate);
+      date.setUTCDate(date.getUTCDate() + offset);
+      return date.toISOString().slice(0, 10);
+    });
+    const availability = await getDoctorAvailability(req.params.id, dateTexts);
+    res.json({
+      doctorId: req.params.id,
+      from,
+      days,
+      dates: availability.filter(({ slots }) => slots.length > 0)
+        .map(({ date, slots }) => ({ date, availableSlots: slots.length }))
+    });
+  })
+);
 
 router.get(
   '/',
-  authorize('admin', 'doctor', 'receptionist', 'nurse'),
   asyncHandler(async (req, res) => {
     const doctors = await Doctor.find({ isActive: true })
       .populate('userId', 'name email')
@@ -26,6 +67,7 @@ router.get(
 
 router.post(
   '/',
+  authenticate,
   authorize('admin'),
   validate(createDoctorSchema),
   asyncHandler(async (req, res) => {
@@ -43,8 +85,21 @@ router.post(
   })
 );
 
+router.get(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Doctor ID');
+    const doctor = await Doctor.findOne({ _id: req.params.id, isActive: true })
+      .populate('userId', 'name email')
+      .populate('departmentId', 'name code');
+    if (!doctor) throw new HttpError(404, 'Active doctor not found');
+    res.json({ doctor });
+  })
+);
+
 router.patch(
   '/:id',
+  authenticate,
   authorize('admin'),
   validate(updateDoctorSchema),
   asyncHandler(async (req, res) => {

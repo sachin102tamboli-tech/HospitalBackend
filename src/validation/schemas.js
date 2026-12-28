@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { USER_ROLES } from '../models/user.js';
 import { APPOINTMENT_STATUSES } from '../models/appointment.js';
+import { BED_ROOM_TYPES, BED_UNIT_TYPES } from '../models/bed.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Must be a valid ID');
 
@@ -29,6 +30,20 @@ export const resetPasswordSchema = z.object({
   newPassword
 });
 
+export const patientSignupSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().email().max(254),
+  password: newPassword,
+  dateOfBirth: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.coerce.date().optional()
+  ),
+  gender: z.enum(['female', 'male', 'other', 'unspecified']).optional(),
+  mobile: z.string().trim().min(7).max(30),
+  address: z.string().trim().max(500).optional(),
+  agreeToTerms: z.literal(true, { error: 'Consent is required to create a patient account' })
+});
+
 export const createUserSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.string().email().max(254),
@@ -39,6 +54,8 @@ export const createUserSchema = z.object({
     departmentId: objectId.nullable().optional(),
     specialty: z.string().trim().max(120).optional().default(''),
     qualifications: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
+    experience: z.number().int().min(0).max(80).default(0),
+    profileImage: z.string().trim().max(2048).optional().default(''),
     consultationFee: z.number().min(0).max(100000000).default(0)
   }).optional()
 }).superRefine((value, context) => {
@@ -88,6 +105,8 @@ export const createDoctorSchema = z.object({
   departmentId: objectId.nullable().optional(),
   specialty: z.string().trim().max(120).optional(),
   qualifications: z.array(z.string().trim().min(1).max(120)).max(30).optional(),
+  experience: z.number().int().min(0).max(80).optional(),
+  profileImage: z.string().trim().max(2048).optional(),
   consultationFee: z.number().min(0).optional(),
   isActive: z.boolean().optional()
 });
@@ -95,7 +114,7 @@ export const createDoctorSchema = z.object({
 export const updateDoctorSchema = createDoctorSchema.omit({ userId: true }).partial();
 
 export const appointmentSchema = z.object({
-  patientId: objectId,
+  patientId: objectId.optional(),
   doctorId: objectId,
   startsAt: z.coerce.date(),
   reason: z.string().trim().max(500).optional()
@@ -269,7 +288,16 @@ export const refundSchema = z.object({
 export const bedSchema = z.object({
   ward: z.string().trim().min(1).max(80),
   room: optionalText(30),
-  bedNumber: z.string().trim().min(1).max(30)
+  bedNumber: z.string().trim().min(1).max(30),
+  unitType: z.enum(BED_UNIT_TYPES).default('general'),
+  roomType: z.enum(BED_ROOM_TYPES).default('shared'),
+  dailyRate: z.number().min(0).max(100000000).default(0),
+  amenities: z.array(z.string().trim().min(1).max(80)).max(20).default([])
+});
+
+export const bedTransferSchema = z.object({
+  bedId: objectId,
+  reason: z.string().trim().min(2).max(500)
 });
 
 export const admissionSchema = z.object({

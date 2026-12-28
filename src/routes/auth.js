@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
 import { User } from '../models/user.js';
+import { Patient } from '../models/patient.js';
 import { env } from '../config/env.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { validate } from '../middleware/validate.js';
@@ -11,12 +12,14 @@ import {
   changePasswordSchema,
   forgotPasswordSchema,
   loginSchema,
-  resetPasswordSchema
+  resetPasswordSchema,
+  patientSignupSchema
 } from '../validation/schemas.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { HttpError } from '../utils/http-error.js';
 import { recordAudit } from '../services/audit.js';
 import { sendPasswordResetCode } from '../services/email.js';
+import { runTransaction } from '../utils/transactions.js';
 
 const router = Router();
 const loginLimiter = rateLimit({
@@ -61,6 +64,12 @@ router.post(
       resourceType: 'user',
       resourceId: user.id
     });
+    const patient = user.roles.includes('patient')
+      ? await Patient.findOne({ userId: user.id, isActive: true }).select('_id')
+      : null;
+    if (user.roles.includes('patient') && !patient) {
+      throw new HttpError(403, 'This patient account is not linked to a patient record');
+    }
     const accessToken = jwt.sign(
       { tokenVersion: user.tokenVersion },
       env.JWT_SECRET,
@@ -75,8 +84,66 @@ router.post(
         id: user.id,
         name: user.name,
         email: user.email,
-        roles: user.roles
+        roles: user.roles,
+        ...(patient ? { patientId: patient.id } : {})
       }
+    });
+  })
+);
+
+router.post(
+  '/patient/signup',
+  authApiLimiter,
+  validate(patientSignupSchema),
+  asyncHandler(async (req, res) => {
+    const email = req.body.email.toLowerCase();
+    if (await User.findOne({ email }).select('_id')) {
+      throw new HttpError(409, 'An account already exists for this email');
+    }
+    if (await Patient.findOne({ email, isActive: true }).select('_id')) {
+      throw new HttpError(409, 'A patient record already exists for this email. Contact the hospital to link the account.');
+    }
+    if (req.body.mobile) {
+      const duplicate = await Patient.findOne({ mobile: req.body.mobile, isActive: true }).select('_id');
+      if (duplicate) {
+        throw new HttpError(409, 'A patient record already exists with this mobile number. Contact the hospital to link the account.');
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(req.body.password, 12);
+    const { patient } = await runTransaction(async (session) => {
+      const [user] = await User.create([{
+        name: req.body.name,
+        email,
+        passwordHash,
+        roles: ['patient'],
+        isActive: true
+      }], { session });
+      const [patient] = await Patient.create([{
+        name: req.body.name,
+        dateOfBirth: req.body.dateOfBirth ?? null,
+        gender: req.body.gender ?? 'unspecified',
+        mobile: req.body.mobile,
+        email,
+        address: req.body.address ?? '',
+        isActive: true,
+        userId: user.id,
+        createdBy: user.id,
+        updatedBy: user.id
+      }], { session });
+      return { patient };
+    });
+
+    await recordAudit(req, {
+      action: 'patient.account_created',
+      resourceType: 'patient',
+      resourceId: patient.id,
+      metadata: { email }
+    });
+    res.status(201).json({
+      message: 'Patient account created',
+      patientId: patient.id,
+      patientNumber: patient.patientNumber
     });
   })
 );

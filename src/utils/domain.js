@@ -35,7 +35,9 @@ export function formatVisit(visit) {
   return {
     _id: visit.id,
     patient: formatPatient(visit.patientId),
-    doctor: visit.doctorId?.userId ? { name: visit.doctorId.userId.name } : null,
+    doctor: visit.doctorId?.userId
+      ? { _id: visit.doctorId.id, name: visit.doctorId.userId.name }
+      : null,
     appointment: visit.appointmentId?.id ?? visit.appointmentId ?? undefined,
     visitDate: visit.visitDate,
     diagnosis: visit.diagnosis,

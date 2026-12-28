@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Appointment } from '../models/appointment.js';
 import { Doctor } from '../models/doctor.js';
+import { Department } from '../models/department.js';
 import { Patient } from '../models/patient.js';
 import { DoctorSchedule } from '../models/doctor-schedule.js';
 import { authenticate } from '../middleware/authenticate.js';
@@ -10,7 +11,11 @@ import { appointmentRescheduleSchema, appointmentSchema, appointmentStatusSchema
 import { asyncHandler } from '../utils/async-handler.js';
 import { getPagination } from '../utils/pagination.js';
 import { HttpError } from '../utils/http-error.js';
-import { canTransitionAppointmentStatus, isAppointmentReservationActive } from '../services/appointment-workflow.js';
+import {
+  APPOINTMENT_RESERVATION_ACTIVE_STATUSES,
+  canTransitionAppointmentStatus,
+  isAppointmentReservationActive
+} from '../services/appointment-workflow.js';
 import { recordAudit } from '../services/audit.js';
 import { assertObjectId, localDateTime } from '../utils/domain.js';
 import { runTransaction } from '../utils/transactions.js';
@@ -18,9 +23,10 @@ import { runTransaction } from '../utils/transactions.js';
 const router = Router();
 router.use(authenticate);
 
-const activeStatuses = ['booked', 'confirmed', 'checked_in', 'in_consultation'];
-
 async function createReservationKey(doctorId, startsAt, session) {
+  if (startsAt <= new Date()) {
+    throw new HttpError(400, 'Appointment date and time must be in the future');
+  }
   if (startsAt.getUTCSeconds() !== 0 || startsAt.getUTCMilliseconds() !== 0) {
     throw new HttpError(400, 'Appointment time must be on a whole-minute boundary');
   }
@@ -55,7 +61,7 @@ async function createReservationKey(doctorId, startsAt, session) {
   let reservationsQuery = Appointment.find({
     doctorId,
     startsAt,
-    status: { $in: activeStatuses }
+    status: { $in: APPOINTMENT_RESERVATION_ACTIVE_STATUSES }
   }).select('reservationKey');
   if (session) reservationsQuery = reservationsQuery.session(session);
   const reservations = await reservationsQuery;
@@ -70,9 +76,23 @@ async function createReservationKey(doctorId, startsAt, session) {
   return `${doctorId}:${startsAt.toISOString()}:${seat}`;
 }
 
+async function createAppointmentWithReservation(appointmentData) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const reservationKey = await createReservationKey(appointmentData.doctorId, appointmentData.startsAt);
+    try {
+      return await Appointment.create({ ...appointmentData, reservationKey });
+    } catch (error) {
+      if (error?.code !== 11000 || !Object.hasOwn(error.keyPattern ?? {}, 'reservationKey')) {
+        throw error;
+      }
+    }
+  }
+  throw new HttpError(409, 'The doctor has no remaining capacity at this time');
+}
+
 router.get(
   '/',
-  authorize('admin', 'doctor', 'receptionist'),
+  authorize('admin', 'doctor', 'receptionist', 'nurse'),
   asyncHandler(async (req, res) => {
     const { page, limit, skip } = getPagination(req.query);
     const filter = {};
@@ -107,26 +127,41 @@ router.get(
 
 router.post(
   '/',
-  authorize('admin', 'receptionist'),
+  authorize('admin', 'receptionist', 'patient'),
   validate(appointmentSchema),
   asyncHandler(async (req, res) => {
+    let patientId = req.body.patientId;
+    if (req.user.roles.includes('patient') && !req.user.roles.includes('admin') && !req.user.roles.includes('receptionist')) {
+      const linkedPatient = await Patient.findOne({ userId: req.user.id, isActive: true });
+      if (!linkedPatient || (patientId && linkedPatient.id !== patientId)) {
+        throw new HttpError(403, 'Patients can only book appointments for their own linked record');
+      }
+      patientId = linkedPatient.id;
+    }
+    if (!patientId) throw new HttpError(400, 'Patient ID is required for this booking');
+
     const [patient, doctor] = await Promise.all([
-      Patient.findOne({ _id: req.body.patientId, isActive: true }),
+      Patient.findOne({ _id: patientId, isActive: true }),
       Doctor.findOne({ _id: req.body.doctorId, isActive: true })
     ]);
     if (!patient) {
-      throw new HttpError(400, 'An active patient is required');
+      throw new HttpError(404, 'Active patient not found');
     }
     if (!doctor) {
-      throw new HttpError(400, 'An active doctor is required');
+      throw new HttpError(404, 'Active doctor not found');
     }
+    const department = doctor.departmentId
+      ? await Department.findOne({ _id: doctor.departmentId, isActive: true })
+      : null;
+    if (!department) throw new HttpError(404, 'Active department not found for this doctor');
 
     const startsAt = req.body.startsAt;
-    const reservationKey = await createReservationKey(doctor.id, startsAt);
-    const appointment = await Appointment.create({
+    const appointment = await createAppointmentWithReservation({
       ...req.body,
+      patientId,
+      doctorId: doctor.id,
+      departmentId: department.id,
       startsAt,
-      reservationKey,
       createdBy: req.user.id
     });
     await recordAudit(req, {
@@ -137,6 +172,68 @@ router.post(
     res.status(201).json(appointment);
   })
 );
+
+router.get(
+  '/my',
+  authorize('patient'),
+  asyncHandler(async (req, res) => {
+    const patient = await Patient.findOne({ userId: req.user.id, isActive: true });
+    if (!patient) throw new HttpError(404, 'Patient record not found');
+    const appointments = await Appointment.find({ patientId: patient.id })
+      .populate('patientId', 'patientNumber name mobile')
+      .populate({ path: 'doctorId', populate: { path: 'userId', select: 'name email' } })
+      .sort({ startsAt: -1 })
+      .limit(100);
+    res.json({ items: appointments });
+  })
+);
+
+router.get(
+  '/:id',
+  authorize('patient', 'admin', 'receptionist'),
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Appointment ID');
+    const appointment = await Appointment.findById(req.params.id)
+      .populate('patientId', 'patientNumber name mobile')
+      .populate('departmentId', 'name code')
+      .populate({ path: 'doctorId', populate: { path: 'userId', select: 'name email' } });
+    if (!appointment) throw new HttpError(404, 'Appointment not found');
+    if (req.user.roles.includes('patient') && !req.user.roles.includes('admin') && !req.user.roles.includes('receptionist')) {
+      const patient = await Patient.findOne({ userId: req.user.id, isActive: true });
+      if (!patient || appointment.patientId.id !== patient.id) {
+        throw new HttpError(403, 'Patients can only view their own appointments');
+      }
+    }
+    res.json({ appointment });
+  })
+);
+
+const cancelAppointment = asyncHandler(async (req, res) => {
+  assertObjectId(req.params.id, 'Appointment ID');
+  const appointment = await Appointment.findById(req.params.id);
+  if (!appointment) throw new HttpError(404, 'Appointment not found');
+  if (req.user.roles.includes('patient') && !req.user.roles.includes('admin') && !req.user.roles.includes('receptionist')) {
+    const patient = await Patient.findOne({ userId: req.user.id, isActive: true });
+    if (!patient || appointment.patientId.toString() !== patient.id) {
+      throw new HttpError(403, 'Patients can only cancel their own appointments');
+    }
+  }
+  if (!['booked', 'confirmed'].includes(appointment.status)) {
+    throw new HttpError(409, 'Only a booked or confirmed appointment can be cancelled');
+  }
+  appointment.status = 'cancelled';
+  appointment.reservationKey = undefined;
+  await appointment.save();
+  await recordAudit(req, {
+    action: 'appointment.cancelled',
+    resourceType: 'appointment',
+    resourceId: appointment.id
+  });
+  res.status(204).end();
+});
+
+router.delete('/:id', authorize('patient', 'admin', 'receptionist'), cancelAppointment);
+router.patch('/:id/cancel', authorize('patient', 'admin', 'receptionist'), cancelAppointment);
 
 router.patch(
   '/:id/status',
@@ -184,7 +281,11 @@ router.post(
       }
       const doctorId = req.body.doctorId ?? current.doctorId.toString();
       const doctor = await Doctor.findOne({ _id: doctorId, isActive: true }).session(session);
-      if (!doctor) throw new HttpError(400, 'An active doctor is required');
+      if (!doctor) throw new HttpError(404, 'Active doctor not found');
+      const department = doctor.departmentId
+        ? await Department.findOne({ _id: doctor.departmentId, isActive: true }).session(session)
+        : null;
+      if (!department) throw new HttpError(404, 'Active department not found for this doctor');
 
       current.status = 'rescheduled';
       current.reservationKey = undefined;
@@ -193,6 +294,7 @@ router.post(
       const [next] = await Appointment.create([{
         patientId: current.patientId,
         doctorId: doctor.id,
+        departmentId: department.id,
         startsAt: req.body.startsAt,
         reason: req.body.reason ?? current.reason,
         status: 'booked',

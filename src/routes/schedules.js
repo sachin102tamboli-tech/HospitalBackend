@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import { Appointment } from '../models/appointment.js';
 import { Doctor } from '../models/doctor.js';
 import { DoctorSchedule } from '../models/doctor-schedule.js';
 import { authenticate } from '../middleware/authenticate.js';
@@ -7,16 +6,15 @@ import { authorize } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { scheduleSchema } from '../validation/schemas.js';
 import { asyncHandler } from '../utils/async-handler.js';
-import { assertObjectId, localTimeToUtc } from '../utils/domain.js';
+import { assertObjectId } from '../utils/domain.js';
 import { HttpError } from '../utils/http-error.js';
 import { recordAudit } from '../services/audit.js';
+import { getDoctorAvailability, parseAppointmentDate } from '../services/doctor-availability.js';
 
 const router = Router();
-router.use(authenticate);
 
 router.get(
   '/',
-  authorize('admin', 'doctor', 'receptionist'),
   asyncHandler(async (req, res) => {
     const filter = {};
     if (req.query.doctorId) {
@@ -32,6 +30,7 @@ router.get(
 
 router.post(
   '/',
+  authenticate,
   authorize('admin'),
   validate(scheduleSchema),
   asyncHandler(async (req, res) => {
@@ -62,6 +61,7 @@ router.post(
 
 router.delete(
   '/:id',
+  authenticate,
   authorize('admin'),
   asyncHandler(async (req, res) => {
     const schedule = await DoctorSchedule.findByIdAndDelete(req.params.id);
@@ -77,56 +77,12 @@ router.delete(
 
 router.get(
   '/:doctorId/availability',
-  authorize('admin', 'doctor', 'receptionist'),
   asyncHandler(async (req, res) => {
     assertObjectId(req.params.doctorId, 'Doctor ID');
     const dateText = String(req.query.date ?? '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
-      throw new HttpError(400, 'date must use YYYY-MM-DD format');
-    }
-    const date = new Date(`${dateText}T00:00:00.000Z`);
-    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== dateText) {
-      throw new HttpError(400, 'date is invalid');
-    }
-    const doctor = await Doctor.findOne({ _id: req.params.doctorId, isActive: true });
-    if (!doctor) throw new HttpError(404, 'Active doctor not found');
-    const schedules = await DoctorSchedule.find({
-      doctorId: doctor.id,
-      dayOfWeek: date.getUTCDay(),
-      effectiveFrom: { $lte: date },
-      $or: [{ effectiveTo: null }, { effectiveTo: { $gte: date } }]
-    }).sort({ startTime: 1 });
-    const slots = [];
-    for (const schedule of schedules) {
-      const unavailable = schedule.unavailableDates.some(
-        (item) => item.toISOString().slice(0, 10) === dateText
-      );
-      if (unavailable) continue;
-      const [startHour, startMinute] = schedule.startTime.split(':').map(Number);
-      const [endHour, endMinute] = schedule.endTime.split(':').map(Number);
-      let minutes = startHour * 60 + startMinute;
-      const end = endHour * 60 + endMinute;
-      while (minutes + schedule.slotDurationMinutes <= end) {
-        const localTime = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-        const startsAt = localTimeToUtc(dateText, localTime, schedule.timeZone);
-        if (startsAt <= new Date()) {
-          minutes += schedule.slotDurationMinutes;
-          continue;
-        }
-        const occupied = await Appointment.countDocuments({
-          doctorId: doctor.id,
-          startsAt,
-          status: { $in: ['booked', 'confirmed', 'checked_in', 'in_consultation'] }
-        });
-        slots.push({
-          startsAt,
-          capacity: schedule.capacity,
-          remaining: Math.max(0, schedule.capacity - occupied)
-        });
-        minutes += schedule.slotDurationMinutes;
-      }
-    }
-    res.json({ doctorId: doctor.id, date: dateText, slots });
+    parseAppointmentDate(dateText);
+    const [{ slots }] = await getDoctorAvailability(req.params.doctorId, [dateText]);
+    res.json({ doctorId: req.params.doctorId, date: dateText, slots });
   })
 );
 

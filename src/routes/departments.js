@@ -9,13 +9,11 @@ import { recordAudit } from '../services/audit.js';
 import { HttpError } from '../utils/http-error.js';
 
 const router = Router();
-router.use(authenticate);
 
 router.get(
   '/',
-  authorize('admin', 'doctor', 'receptionist', 'nurse'),
   asyncHandler(async (req, res) => {
-    const filter = req.query.includeInactive === 'true' && req.user.roles.includes('admin')
+    const filter = req.query.includeInactive === 'true' && req.user?.roles.includes('admin')
       ? {}
       : { isActive: true };
     const departments = await Department.find(filter).sort({ name: 1 });
@@ -25,6 +23,7 @@ router.get(
 
 router.post(
   '/',
+  authenticate,
   authorize('admin'),
   validate(departmentSchema),
   asyncHandler(async (req, res) => {
@@ -40,6 +39,7 @@ router.post(
 
 router.patch(
   '/:id',
+  authenticate,
   authorize('admin'),
   validate(departmentSchema.partial()),
   asyncHandler(async (req, res) => {

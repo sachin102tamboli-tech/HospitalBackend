@@ -8,7 +8,7 @@ import { Patient } from '../models/patient.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { authorize } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { admissionSchema, dischargeSchema, nursingObservationSchema } from '../validation/schemas.js';
+import { admissionSchema, bedTransferSchema, dischargeSchema, nursingObservationSchema } from '../validation/schemas.js';
 import { asyncHandler } from '../utils/async-handler.js';
 import { assertObjectId, formatDoctor, formatPatient } from '../utils/domain.js';
 import { runTransaction } from '../utils/transactions.js';
@@ -33,6 +33,10 @@ function formatAdmission(admission) {
     ward: bed?.ward ?? '',
     room: bed?.room ?? '',
     bed: bed?.bedNumber ?? '',
+    unitType: bed?.unitType ?? 'general',
+    roomType: bed?.roomType ?? 'shared',
+    dailyRate: bed?.dailyRate ?? 0,
+    transferCount: admission.transferHistory?.length ?? 0,
     reason: admission.reason,
     status: admission.status,
     admittedAt: admission.admittedAt,
@@ -140,6 +144,58 @@ router.patch(
       action: 'admission.discharged',
       resourceType: 'admission',
       resourceId: admission.id
+    });
+    res.json({ admission: formatAdmission(await populateAdmission(Admission.findById(admission.id))) });
+  })
+);
+
+router.post(
+  '/:id/transfer',
+  authorize('admin', 'doctor', 'nurse'),
+  validate(bedTransferSchema),
+  asyncHandler(async (req, res) => {
+    assertObjectId(req.params.id, 'Admission ID');
+    const { admission, fromBedId } = await runTransaction(async (session) => {
+      const current = await Admission.findById(req.params.id).session(session);
+      if (!current) throw new HttpError(404, 'Admission not found');
+      if (current.status !== 'admitted') throw new HttpError(409, 'Only an active inpatient can be transferred');
+      if (current.bedId.toString() === req.body.bedId) {
+        throw new HttpError(400, 'Select a different bed for transfer');
+      }
+
+      const destination = await Bed.findOneAndUpdate(
+        { _id: req.body.bedId, isActive: true, isOccupied: false },
+        { $set: { isOccupied: true, currentAdmissionId: current.id } },
+        { new: true, session }
+      );
+      if (!destination) throw new HttpError(409, 'The destination bed is unavailable');
+
+      const previousBedId = current.bedId;
+      const released = await Bed.findOneAndUpdate(
+        { _id: previousBedId, isOccupied: true, currentAdmissionId: current.id },
+        { $set: { isOccupied: false, currentAdmissionId: null } },
+        { new: true, session }
+      );
+      if (!released) {
+        throw new HttpError(409, 'The current bed assignment is inconsistent; transfer was not completed');
+      }
+
+      current.transferHistory.push({
+        fromBedId: previousBedId,
+        toBedId: destination.id,
+        reason: req.body.reason,
+        transferredAt: new Date(),
+        transferredBy: req.user.id
+      });
+      current.bedId = destination.id;
+      await current.save({ session });
+      return { admission: current, fromBedId: previousBedId.toString() };
+    });
+    await recordAudit(req, {
+      action: 'admission.transferred',
+      resourceType: 'admission',
+      resourceId: admission.id,
+      metadata: { fromBedId, toBedId: req.body.bedId }
     });
     res.json({ admission: formatAdmission(await populateAdmission(Admission.findById(admission.id))) });
   })

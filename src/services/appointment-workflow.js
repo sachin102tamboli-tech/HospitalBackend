@@ -11,6 +11,8 @@ const transitions = {
 
 const activeStatuses = new Set(['booked', 'confirmed', 'checked_in', 'in_consultation']);
 
+export const APPOINTMENT_RESERVATION_ACTIVE_STATUSES = [...activeStatuses];
+
 export function canTransitionAppointmentStatus(currentStatus, nextStatus) {
   return transitions[currentStatus]?.includes(nextStatus) ?? false;
 }

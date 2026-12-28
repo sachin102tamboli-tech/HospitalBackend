@@ -23,6 +23,7 @@ const patientSchema = new mongoose.Schema(
     allergies: { type: [String], default: [] },
     medicalHistory: { type: [String], default: [] },
     isActive: { type: Boolean, default: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }
   },

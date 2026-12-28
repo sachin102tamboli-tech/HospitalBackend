@@ -353,6 +353,19 @@ router.patch('/claims/:id/status', authorize('admin', 'billing_staff'), validate
 }));
 
 router.get('/blood-bank/stock', authorize('admin', 'nurse', 'doctor', 'blood_bank_staff'), asyncHandler(async (req, res) => res.json({ items: await BloodUnit.find({ status: { $in: ['available', 'reserved'] } }).sort({ expiryDate: 1 }).limit(500) })));
+router.get('/blood-bank/units', authorize('admin', 'nurse', 'doctor', 'blood_bank_staff'), asyncHandler(async (req, res) => {
+  const statuses = ['available', 'reserved', 'issued', 'returned', 'expired', 'discarded'];
+  const filter = {};
+  if (req.query.status !== undefined) {
+    if (typeof req.query.status !== 'string' || !statuses.includes(req.query.status)) {
+      throw new HttpError(400, 'Invalid blood unit status');
+    }
+    filter.status = req.query.status;
+  } else {
+    filter.status = { $in: ['available', 'reserved', 'issued', 'returned'] };
+  }
+  res.json({ items: await BloodUnit.find(filter).sort({ expiryDate: 1 }).limit(500) });
+}));
 router.post('/blood-units', authorize('admin', 'nurse', 'blood_bank_staff'), validate(z.object({ bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']), unitNumber: z.string().trim().min(1).max(80), collectionDate: z.coerce.date(), expiryDate: z.coerce.date(), screened: z.boolean().optional(), donorReference: z.string().trim().max(120).optional() })), asyncHandler(async (req, res) => {
   if (req.body.expiryDate <= req.body.collectionDate) throw new HttpError(400, 'Expiry date must be after collection date');
   const unit = await BloodUnit.create(req.body);
@@ -385,6 +398,21 @@ router.patch('/blood-requests/:id/status', authorize('admin', 'doctor', 'nurse',
   if (!updatedRequest) throw new HttpError(409, 'Blood request changed concurrently; reload and retry');
   await recordAudit(req, { action: `blood_request.${req.body.status}`, resourceType: 'blood_request', resourceId: updatedRequest.id });
   res.json({ request: updatedRequest });
+}));
+router.get('/blood-requests', authorize('admin', 'doctor', 'nurse', 'blood_bank_staff'), asyncHandler(async (req, res) => {
+  const filter = {};
+  const statuses = ['requested', 'approved', 'issued', 'cancelled'];
+  if (req.query.status !== undefined) {
+    if (typeof req.query.status !== 'string' || !statuses.includes(req.query.status)) {
+      throw new HttpError(400, 'Invalid blood request status');
+    }
+    filter.status = req.query.status;
+  }
+  if (req.query.patientId) {
+    assertObjectId(req.query.patientId, 'Patient ID');
+    filter.patientId = req.query.patientId;
+  }
+  res.json({ items: await BloodRequest.find(filter).sort({ createdAt: -1 }).limit(200) });
 }));
 router.post('/blood-issues', authorize('admin', 'nurse', 'blood_bank_staff'), validate(z.object({
   requestId: objectId,
