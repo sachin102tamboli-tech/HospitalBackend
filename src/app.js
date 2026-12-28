@@ -21,6 +21,7 @@ import billingRoutes from './routes/billing.js';
 import paymentRoutes from './routes/payments.js';
 import bedRoutes from './routes/beds.js';
 import admissionRoutes from './routes/admissions.js';
+import chargeMasterRoutes from './routes/charge-masters.js';
 import reportRoutes from './routes/reports.js';
 import patientDocumentRoutes from './routes/patient-documents.js';
 import expandedModuleRoutes from './routes/expanded-modules.js';
@@ -74,6 +75,7 @@ app.use('/api/invoices', billingRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/beds', bedRoutes);
 app.use('/api/admissions', admissionRoutes);
+app.use('/api/charge-masters', chargeMasterRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api', expandedModuleRoutes);
 

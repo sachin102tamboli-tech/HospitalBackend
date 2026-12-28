@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const invoiceItemSchema = new mongoose.Schema(
   {
+    chargeMasterId: { type: mongoose.Schema.Types.ObjectId, ref: 'ChargeMaster', default: null },
     description: { type: String, required: true, trim: true, maxlength: 200 },
     quantity: { type: Number, min: 1, max: 100000, required: true },
     unitPrice: { type: Number, min: 0, required: true },

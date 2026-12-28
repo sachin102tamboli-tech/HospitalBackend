@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { USER_ROLES } from '../models/user.js';
 import { APPOINTMENT_STATUSES } from '../models/appointment.js';
 import { BED_ROOM_TYPES, BED_UNIT_TYPES } from '../models/bed.js';
+import { IPD_CHARGE_CATEGORIES } from '../models/charge-master.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Must be a valid ID');
 
@@ -265,9 +266,17 @@ export const pharmacyBatchSchema = z.object({
 export const invoiceSchema = z.object({
   patientId: objectId,
   items: z.array(z.object({
-    description: z.string().trim().min(1).max(200),
+    chargeMasterId: objectId.optional(),
+    description: z.string().trim().min(1).max(200).optional(),
     quantity: z.number().int().min(1).max(100000),
-    unitPrice: z.number().min(0).max(100000000)
+    unitPrice: z.number().min(0).max(100000000).optional()
+  }).superRefine((item, context) => {
+    if (!item.chargeMasterId && (!item.description || item.unitPrice === undefined)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Manual invoice items require a description and unit price'
+      });
+    }
   })).min(1).max(100),
   tax: z.number().min(0).max(100000000).default(0),
   dueDate: optionalDate,
@@ -298,6 +307,15 @@ export const bedSchema = z.object({
 export const bedTransferSchema = z.object({
   bedId: objectId,
   reason: z.string().trim().min(2).max(500)
+});
+
+export const chargeMasterSchema = z.object({
+  code: z.string().trim().min(1).max(30).transform((value) => value.toUpperCase()),
+  name: z.string().trim().min(2).max(120),
+  category: z.enum(IPD_CHARGE_CATEGORIES),
+  unit: z.string().trim().min(1).max(40),
+  unitPrice: z.number().min(0).max(100000000),
+  isActive: z.boolean().optional()
 });
 
 export const admissionSchema = z.object({

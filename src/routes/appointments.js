@@ -17,8 +17,9 @@ import {
   isAppointmentReservationActive
 } from '../services/appointment-workflow.js';
 import { recordAudit } from '../services/audit.js';
-import { assertObjectId, localDateTime } from '../utils/domain.js';
+import { assertObjectId } from '../utils/domain.js';
 import { runTransaction } from '../utils/transactions.js';
+import { findMatchingSchedule } from '../services/doctor-availability.js';
 
 const router = Router();
 router.use(authenticate);
@@ -36,24 +37,7 @@ async function createReservationKey(doctorId, startsAt, session) {
   if (!schedules.length) {
     throw new HttpError(409, 'No working schedule is configured for this doctor');
   }
-  const matchingSchedule = schedules.find((schedule) => {
-    const local = localDateTime(startsAt, schedule.timeZone);
-    const localDate = new Date(`${local.date}T00:00:00.000Z`);
-    const scheduleDay = localDate.getUTCDay();
-    const effectiveFrom = schedule.effectiveFrom.toISOString().slice(0, 10);
-    const effectiveTo = schedule.effectiveTo?.toISOString().slice(0, 10);
-    if (scheduleDay !== schedule.dayOfWeek || local.date < effectiveFrom || (effectiveTo && local.date > effectiveTo)) {
-      return false;
-    }
-    if (schedule.unavailableDates.some((item) => item.toISOString().slice(0, 10) === local.date)) {
-      return false;
-    }
-    if (local.time < schedule.startTime || local.time >= schedule.endTime) return false;
-    const [startHour, startMinute] = schedule.startTime.split(':').map(Number);
-    const [localHour, localMinute] = local.time.split(':').map(Number);
-    const offset = localHour * 60 + localMinute - (startHour * 60 + startMinute);
-    return offset >= 0 && offset % schedule.slotDurationMinutes === 0;
-  });
+  const matchingSchedule = findMatchingSchedule(schedules, startsAt);
   if (!matchingSchedule) {
     throw new HttpError(409, 'The requested time is outside the doctor schedule or does not align with an appointment slot');
   }

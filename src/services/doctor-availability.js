@@ -3,7 +3,7 @@ import { Doctor } from '../models/doctor.js';
 import { DoctorSchedule } from '../models/doctor-schedule.js';
 import { APPOINTMENT_RESERVATION_ACTIVE_STATUSES } from './appointment-workflow.js';
 import { HttpError } from '../utils/http-error.js';
-import { localTimeToUtc } from '../utils/domain.js';
+import { localDateTime, localTimeToUtc } from '../utils/domain.js';
 
 export function parseAppointmentDate(dateText) {
   if (typeof dateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
@@ -50,6 +50,14 @@ export function generateScheduleSlots(schedule, dateText, now = new Date()) {
   }
 
   return slots;
+}
+
+export function findMatchingSchedule(schedules, startsAt, now = new Date()) {
+  return schedules.find((schedule) => {
+    const dateText = localDateTime(startsAt, schedule.timeZone).date;
+    return generateScheduleSlots(schedule, dateText, now)
+      .some((slot) => slot.startsAt.getTime() === startsAt.getTime());
+  });
 }
 
 export async function getDoctorAvailability(doctorId, dateTexts, now = new Date()) {

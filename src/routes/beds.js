@@ -106,6 +106,10 @@ router.patch(
     if (bed.isOccupied && req.body.isActive === false) {
       throw new HttpError(409, 'An occupied bed cannot be deactivated');
     }
+    const placementFields = ['ward', 'room', 'bedNumber', 'unitType', 'roomType', 'dailyRate', 'amenities'];
+    if (bed.isOccupied && placementFields.some((field) => Object.hasOwn(req.body, field))) {
+      throw new HttpError(409, 'An occupied bed cannot be changed; transfer or discharge the patient first');
+    }
     Object.assign(bed, req.body);
     await bed.save();
     await recordAudit(req, {

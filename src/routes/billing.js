@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { Invoice } from '../models/invoice.js';
 import { Patient } from '../models/patient.js';
 import { Payment } from '../models/payment.js';
+import { ChargeMaster } from '../models/charge-master.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { authorize } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
@@ -53,11 +54,25 @@ router.post(
   asyncHandler(async (req, res) => {
     const patient = await Patient.findOne({ _id: req.body.patientId, isActive: true });
     if (!patient) throw new HttpError(400, 'An active patient is required');
-    const items = req.body.items.map((item) => ({
-      ...item,
-      unitPrice: money(item.unitPrice),
-      lineTotal: money(item.quantity * item.unitPrice)
-    }));
+    const chargeIds = [...new Set(req.body.items.map((item) => item.chargeMasterId).filter(Boolean))];
+    const charges = chargeIds.length
+      ? await ChargeMaster.find({ _id: { $in: chargeIds }, isActive: true })
+      : [];
+    if (charges.length !== chargeIds.length) {
+      throw new HttpError(400, 'One or more selected charge master items are unavailable');
+    }
+    const chargeById = new Map(charges.map((charge) => [charge.id, charge]));
+    const items = req.body.items.map((item) => {
+      const charge = item.chargeMasterId ? chargeById.get(item.chargeMasterId) : null;
+      const unitPrice = money(charge ? charge.unitPrice : item.unitPrice);
+      return {
+        ...(charge ? { chargeMasterId: charge.id } : {}),
+        description: charge ? `${charge.name} (${charge.unit})` : item.description,
+        quantity: item.quantity,
+        unitPrice,
+        lineTotal: money(item.quantity * unitPrice)
+      };
+    });
     const subtotal = money(items.reduce((sum, item) => sum + item.lineTotal, 0));
     const tax = money(req.body.tax);
     const total = money(subtotal + tax);

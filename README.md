@@ -60,7 +60,7 @@ Roles: `admin`, `doctor`, `receptionist`, `nurse`, `lab_technician`, `pharmacist
 | `/api/visits`, `/api/prescriptions`, `/api/medicines` | Doctor / pharmacy roles | Visit lifecycle, doctor-only prescription finalization/amendment, version history, catalogue search by name/ingredient and medicine strength alternatives |
 | `/api/lab-tests`, `/api/lab-orders` | Admin / clinician / lab roles | Test catalogue and order/result workflow |
 | `/api/pharmacy` | Admin / pharmacist | Inventory batches, stock movement, and prescription dispensing |
-| `/api/invoices`, `/api/payments` | Billing roles | Invoices, manual payments, refunds, and receipts |
+| `/api/invoices`, `/api/payments`, `/api/charge-masters` | Billing roles; charge masters are admin-managed | Itemized invoices, server-priced charge-master items, manual payments, refunds, and receipts |
 | `/api/beds`, `/api/admissions` | Inpatient roles | General, private/special, ICU/CCU/NICU/PICU, isolation and emergency bed register; unit census, admissions, audited bed transfers, discharge, and nursing observations |
 | `/api/reports` | Admin / management roles | Operational reports |
 | `/api/patients/:patientId/documents` | Patient-care roles | Restricted GridFS document upload, download, and deletion |
@@ -84,6 +84,8 @@ The OPD queue at `GET /api/opd/queue` contains appointments in `checked_in` or `
 Beds can be filtered using `available=true|false`, `unitType`, `roomType`, and `ward`; `GET /api/beds/census` returns active-bed totals grouped by care unit and room class. Supported care units are `general`, `semi_private`, `private`, `icu`, `ccu`, `nicu`, `picu`, `isolation`, and `emergency`; room classes are `shared`, `private`, `deluxe`, `suite`, and `critical_care`. Create beds with `POST /api/beds` using `ward`, `bedNumber`, and optional `room`, `unitType`, `roomType`, `dailyRate`, and `amenities`.
 
 Admissions reserve beds transactionally. Transfer an active admission with `POST /api/admissions/:id/transfer` and `{ "bedId": "<destination bed id>", "reason": "Escalation to ICU" }`; the destination reservation, source-bed release, admission update, and transfer history are one transaction. Discharge releases the assigned bed in the same way. Admission/transfer/discharge require a MongoDB replica set.
+
+Administrators maintain IPD charge items through `POST/PATCH /api/charge-masters`; billing staff and receptionists can read active items. Charge items include a unique code, category, billing unit, and rate. Invoices may reference a charge master with `{ "chargeMasterId": "<charge id>", "quantity": 2 }`; the API snapshots the current master name and rate and ignores client-supplied prices for that line. Existing custom invoice lines remain supported.
 
 ### Appointment booking
 
