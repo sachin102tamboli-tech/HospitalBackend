@@ -119,7 +119,7 @@ Vercel detects the Express app exported from `src/app.js`; MongoDB connects lazi
 
 - `MONGODB_URI`: production MongoDB connection string. Allow Vercel's outbound connections in the MongoDB provider's network settings.
 - `JWT_SECRET`: a unique production secret of at least 32 characters; do not reuse the development secret.
-- `CORS_ORIGINS`: the exact deployed frontend origin(s), comma-separated.
+- `CORS_ORIGINS`: the exact deployed frontend origin(s), comma-separated. The default allows `https://hms-front-end-tau.vercel.app` and `http://localhost:4200`; set this explicitly for production and include each required frontend origin without a trailing slash. Vercel preview URLs have different origins and must be added if they need API access.
 - `NODE_ENV=production`
 
 Keep local `.env`/`*.env` files out of deployments; `.vercelignore` excludes them. From the project root, authenticate with the Vercel CLI in your own terminal and run `vercel`. The first deployment may target production; later `vercel` deployments create previews and `vercel --prod` publishes to production. Configure and review the Vercel project/environment before the first deployment. Health is available at `/api/health`.
